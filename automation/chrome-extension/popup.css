@@ -161,3 +161,30 @@ a {
   color: var(--accent);
   text-decoration: none;
 }
+
+.logs-details {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.logs-details summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+#logs-pre {
+  margin: 6px 0 0;
+  padding: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--muted);
+}

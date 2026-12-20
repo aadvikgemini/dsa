@@ -4,6 +4,8 @@ const branchEl = document.getElementById("branch");
 const tokenEl = document.getElementById("token");
 const statusText = document.getElementById("status-text");
 const manualBtn = document.getElementById("manual-sync-btn");
+const logsPre = document.getElementById("logs-pre");
+const logsDetails = document.getElementById("logs-details");
 
 function setStep(elId, stateObj, fallbackText = "—") {
   const li = document.getElementById(elId);
@@ -49,8 +51,14 @@ function renderPipeline(pipeline) {
     shaVal.textContent = "—";
   }
 
+  if (Array.isArray(pipeline.logs) && pipeline.logs.length > 0) {
+    logsPre.textContent = pipeline.logs.join("\n");
+  }
+
   if (pipeline.error) {
-    statusText.innerHTML = `<span class="err">Error:</span> ${pipeline.error}`;
+    const stageLabel = pipeline.failedStage ? ` [${pipeline.failedStage}]` : "";
+    statusText.innerHTML = `<span class="err">Error${stageLabel}:</span> ${pipeline.error}`;
+    logsDetails.open = true;
   } else if (pipeline.timestamp) {
     statusText.innerHTML = `<small>Updated: ${pipeline.timestamp}</small>`;
   }
@@ -145,26 +153,44 @@ document.getElementById("test-btn").addEventListener("click", async () => {
   }
 });
 
-manualBtn.addEventListener("click", async () => {
+manualBtn.addEventListener("click", () => {
   manualBtn.disabled = true;
   manualBtn.textContent = "Syncing latest accepted submission...";
   statusText.textContent = "Querying LeetCode for your latest accepted submission...";
-  chrome.runtime.sendMessage({ type: "SYNC_LATEST_ACCEPTED" }, async (response) => {
+
+  chrome.runtime.sendMessage({ type: "SYNC_LATEST_ACCEPTED" }, (response) => {
+    // IMPORTANT: Read chrome.runtime.lastError synchronously BEFORE any await.
+    const runtimeErr = chrome.runtime.lastError ? chrome.runtime.lastError.message : null;
+
     manualBtn.disabled = false;
     manualBtn.textContent = "Sync Latest Accepted Submission";
-    const { syncPipeline } = await chrome.storage.local.get("syncPipeline");
-    if (syncPipeline) renderPipeline(syncPipeline);
-    if (chrome.runtime.lastError) {
-      statusText.innerHTML = `<span class="err">Extension error:</span> ${chrome.runtime.lastError.message}`;
-      return;
-    }
-    if (!response?.ok) {
-      statusText.innerHTML = `<span class="err">Sync failed:</span> ${response?.error || "Unknown error"}`;
-    } else if (response.result?.status === "skipped") {
-      statusText.innerHTML = `<span class="ok">Already synced:</span> <code>${response.result.path}</code>`;
-    } else {
-      statusText.innerHTML = `<span class="ok">Uploaded:</span> <code>${response.result.path}</code>`;
-    }
+
+    chrome.storage.local.get("syncPipeline", ({ syncPipeline }) => {
+      if (syncPipeline) renderPipeline(syncPipeline);
+
+      if (runtimeErr) {
+        statusText.innerHTML = `<span class="err">Extension messaging error:</span> ${runtimeErr}`;
+        logsDetails.open = true;
+        return;
+      }
+      if (!response) {
+        const fallback = syncPipeline?.error || "Background service worker returned no response (reload extension).";
+        statusText.innerHTML = `<span class="err">Sync failed:</span> ${fallback}`;
+        logsDetails.open = true;
+        return;
+      }
+      if (!response.ok) {
+        const stageTag = response.stage ? ` [${response.stage}]` : "";
+        statusText.innerHTML = `<span class="err">Sync failed${stageTag}:</span> ${response.error || syncPipeline?.error || "Unexpected failure"}`;
+        logsDetails.open = true;
+        return;
+      }
+      if (response.result?.status === "skipped") {
+        statusText.innerHTML = `<span class="ok">Already synced:</span> <code>${response.result.path}</code>`;
+      } else {
+        statusText.innerHTML = `<span class="ok">Uploaded:</span> <code>${response.result.path}</code>`;
+      }
+    });
   });
 });
 
