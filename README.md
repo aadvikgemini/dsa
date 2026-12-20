@@ -31,7 +31,7 @@ This repository is a structured, long-term engineering record of my problem-solv
 <!-- PLATFORM:START -->
 | Platform | Solved | Breakdown / Rating | Source | Profile |
 | :--- | :---: | :--- | :--- | :--- |
-| **LeetCode** | `1` | Easy: `1` · Medium: `0` · Hard: `0` | LeetCode Profile + Repo | [Aadvik_Gemini](https://leetcode.com/u/Aadvik_Gemini/) |
+| **LeetCode** | `3` | Easy: `1` · Medium: `2` · Hard: `0` | LeetCode Profile + Repo | [Aadvik_Gemini](https://leetcode.com/u/Aadvik_Gemini/) |
 | **Codeforces** | `3` | Rating: `Unrated / Not yet rated` · Contests: `0` | Codeforces API | [AadvikGemini__](https://codeforces.com/profile/AadvikGemini__) |
 <!-- PLATFORM:END -->
 
@@ -48,7 +48,7 @@ This repository is a structured, long-term engineering record of my problem-solv
 | Two Pointers | `0` | Planned | [`LeetCode/Two-Pointers/`](./LeetCode/Two-Pointers) |
 | Sliding Window | `0` | Planned | [`LeetCode/Sliding-Window/`](./LeetCode/Sliding-Window) |
 | Binary Search | `0` | Planned | [`LeetCode/Binary-Search/`](./LeetCode/Binary-Search) |
-| Recursion | `0` | Planned | [`LeetCode/Recursion/`](./LeetCode/Recursion) |
+| Recursion | `1` | In Progress | [`LeetCode/Recursion/`](./LeetCode/Recursion) |
 | Linked Lists | `0` | Planned | [`LeetCode/Linked-List/`](./LeetCode/Linked-List) |
 | Stacks | `0` | Planned | [`LeetCode/Stack/`](./LeetCode/Stack) |
 | Queues | `0` | Planned | [`LeetCode/Queue/`](./LeetCode/Queue) |
@@ -69,11 +69,11 @@ Metrics below are calculated automatically by [`scripts/stats.py`](./scripts/sta
 <!-- STATS:START -->
 | Metric | Value |
 | :--- | :--- |
-| **Total Synced Solutions** | `0` |
-| **LeetCode Solutions** | `0` |
+| **Total Synced Solutions** | `1` |
+| **LeetCode Solutions** | `1` |
 | **Codeforces Solutions** | `0` |
-| **Topic Coverage** | `0 / 16` (`0%`) |
-| **Last Synchronization** | `2026-12-20 17:44 UTC` |
+| **Topic Coverage** | `1 / 16` (`6%`) |
+| **Last Synchronization** | `2026-12-20 18:26 UTC` |
 <!-- STATS:END -->
 
 ---
@@ -81,7 +81,9 @@ Metrics below are calculated automatically by [`scripts/stats.py`](./scripts/sta
 ## Featured Solutions
 
 <!-- FEATURED:START -->
-_No solutions synced yet. Once your first accepted submission is synced via the Chrome extension or `scripts/sync.py`, featured solutions will appear here automatically._
+| Problem | Platform | Difficulty | Topic | Complexity | Solution |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| Add Two Numbers | LeetCode | Medium | Linked List, Math, Recursion | T: `—` / S: `—` | [`0002-add-two-numbers.cpp`](./LeetCode/Recursion/0002-add-two-numbers.cpp) |
 <!-- FEATURED:END -->
 
 ---
