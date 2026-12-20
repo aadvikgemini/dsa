@@ -8,6 +8,83 @@ const pingBtn = document.getElementById("ping-btn");
 const logsPre = document.getElementById("logs-pre");
 const logsDetails = document.getElementById("logs-details");
 
+const TOPIC_PRIORITY = [
+  "Dynamic-Programming", "Backtracking", "Greedy", "Graphs", "Trees",
+  "Binary-Search", "Sliding-Window", "Two-Pointers", "Bit-Manipulation",
+  "Recursion", "Stack", "Queue", "Linked-List", "Hashing", "Strings", "Arrays",
+];
+
+const TAG_TO_FOLDER = {
+  "dynamic programming": "Dynamic-Programming", memoization: "Dynamic-Programming",
+  backtracking: "Backtracking", greedy: "Greedy", graph: "Graphs", graphs: "Graphs",
+  "breadth-first search": "Graphs", "depth-first search": "Graphs",
+  "shortest path": "Graphs", "topological sort": "Graphs", "union find": "Graphs",
+  tree: "Trees", trees: "Trees", "binary tree": "Trees", "binary search tree": "Trees",
+  trie: "Trees", "segment tree": "Trees", "binary search": "Binary-Search",
+  "sliding window": "Sliding-Window", "two pointers": "Two-Pointers",
+  "bit manipulation": "Bit-Manipulation", recursion: "Recursion",
+  stack: "Stack", "monotonic stack": "Stack", queue: "Queue",
+  "monotonic queue": "Queue", "priority queue": "Queue", "heap (priority queue)": "Queue",
+  "linked list": "Linked-List", "hash table": "Hashing", hashing: "Hashing",
+  string: "Strings", strings: "Strings", array: "Arrays", arrays: "Arrays",
+  matrix: "Arrays", "prefix sum": "Arrays", sorting: "Arrays",
+};
+
+const LANG_EXT = {
+  python: ".py", python3: ".py", cpp: ".cpp", "c++": ".cpp", c: ".c",
+  java: ".java", javascript: ".js", typescript: ".ts", golang: ".go",
+  go: ".go", rust: ".rs", csharp: ".cs", kotlin: ".kt", swift: ".swift",
+};
+
+function resolveExt(langSlug, languageName) {
+  const s = String(langSlug || "").trim().toLowerCase();
+  if (LANG_EXT[s]) return LANG_EXT[s];
+  const n = String(languageName || "").trim().toLowerCase();
+  if (LANG_EXT[n]) return LANG_EXT[n];
+  if (n.includes("c++")) return ".cpp";
+  return ".py";
+}
+
+function resolveTopic(tags) {
+  const matched = new Set();
+  for (const t of tags || []) {
+    const f = TAG_TO_FOLDER[String(t).trim().toLowerCase()];
+    if (f) matched.add(f);
+  }
+  for (const c of TOPIC_PRIORITY) {
+    if (matched.has(c)) return c;
+  }
+  return "Miscellaneous";
+}
+
+function slugify(text) {
+  return String(text).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "solution";
+}
+
+function toBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
+function fromBase64Utf8(b64) {
+  const binary = atob(b64.replace(/\n/g, ""));
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+function stripHeader(text, prefix) {
+  const lines = text.split("\n");
+  let idx = 0;
+  while (idx < lines.length) {
+    const t = lines[idx].trim();
+    if (!t || t.startsWith(prefix)) idx += 1;
+    else break;
+  }
+  return lines.slice(idx).join("\n").trim();
+}
+
 function setStep(elId, stateObj, fallbackText = "—") {
   const li = document.getElementById(elId);
   const dot = li.querySelector(".dot");
@@ -75,6 +152,144 @@ function renderPipeline(pipeline) {
   }
 }
 
+async function runDirectSyncFromPopup() {
+  const owner = ownerEl.value.trim() || "aadvikgemini";
+  const repo = repoEl.value.trim() || "DSA";
+  const branch = branchEl.value.trim() || "main";
+  const token = tokenEl.value.trim();
+
+  if (!token) {
+    throw new Error("GitHub PAT is not configured. Enter your PAT and click Save Settings.");
+  }
+
+  appendPopupLog("Direct popup sync started (bypassing unreachable SW)");
+  const tabs = await chrome.tabs.query({ url: "https://leetcode.com/*" });
+  const sortedTabs = [...tabs].sort((a, b) => Number(b.active) - Number(a.active));
+  if (!sortedTabs.length) {
+    throw new Error("No open leetcode.com tab found. Open your LeetCode submission tab and retry.");
+  }
+
+  let payload = null;
+  let lastTabErr = "";
+  for (const tab of sortedTabs) {
+    if (!tab.id) continue;
+    appendPopupLog(`Querying LeetCode tab: ${tab.url?.split("?")[0] || "tab"}`);
+    const res = await new Promise((resolve) => {
+      chrome.tabs.sendMessage(tab.id, { type: "FETCH_LATEST_ACCEPTED_FROM_PAGE" }, (r) => {
+        if (chrome.runtime.lastError) {
+          resolve({ ok: false, error: chrome.runtime.lastError.message, noReceiver: true });
+          return;
+        }
+        resolve(r || { ok: false, error: "Empty response from content script" });
+      });
+    });
+    if (res.ok && res.payload) {
+      payload = res.payload;
+      break;
+    }
+    lastTabErr = res.error || "Unknown tab error";
+    if (!res.noReceiver) break;
+  }
+
+  if (!payload) {
+    throw new Error(
+      `Could not fetch from LeetCode tab (${lastTabErr}). Refresh the LeetCode tab (Cmd+R) and retry.`
+    );
+  }
+
+  setStep("step-detected", { ok: true, detail: `Submission #${payload.submissionId} (${payload.question.title})` });
+  setStep("step-fetched", { ok: true, detail: `${payload.language} (${payload.code.length} chars)` });
+  appendPopupLog(`Submission fetched: ${payload.language} (${payload.code.length} chars)`);
+
+  const ghHeaders = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "Content-Type": "application/json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const repoResp = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers: ghHeaders });
+  if (!repoResp.ok) {
+    const errText = (await repoResp.text()).slice(0, 180);
+    setStep("step-auth", { ok: false, detail: `HTTP ${repoResp.status}` });
+    throw new Error(`GitHub repo check failed (HTTP ${repoResp.status}): ${errText}`);
+  }
+  const repoJson = await repoResp.json();
+  if (repoJson.permissions && repoJson.permissions.push === false) {
+    setStep("step-auth", { ok: false, detail: "Read-only token" });
+    throw new Error("GitHub PAT has read-only access. Grant 'Contents: Read and write'.");
+  }
+  setStep("step-auth", { ok: true, detail: `${owner}/${repo} (${branch})` });
+  appendPopupLog(`GitHub authentication verified for ${owner}/${repo}@${branch}`);
+
+  const topicFolder = resolveTopic(payload.question.tags);
+  const ext = resolveExt(payload.langSlug, payload.language);
+  const prefix = ext === ".py" ? "#" : "//";
+  const num = String(payload.question.id || "").trim();
+  const padded = /^\d+$/.test(num) ? num.padStart(4, "0") : slugify(num);
+  const filename = `${padded}-${slugify(payload.question.slug || payload.question.title)}${ext}`;
+  const repoPath = `LeetCode/${topicFolder}/${filename}`;
+  const topicText = (payload.question.tags || []).join(", ") || topicFolder;
+  const content = [
+    `${prefix} Problem: ${payload.question.title}`,
+    `${prefix} Problem ID: ${payload.question.id}`,
+    `${prefix} Platform: LeetCode`,
+    `${prefix} Difficulty: ${payload.question.difficulty}`,
+    `${prefix} Topic: ${topicText}`,
+    `${prefix} Language: ${payload.language}`,
+    `${prefix} Link: https://leetcode.com/problems/${payload.question.slug}/`,
+    `${prefix} Submission ID: ${payload.submissionId}`,
+    "",
+    String(payload.code).trimEnd(),
+    "",
+  ].join("\n");
+
+  const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${repoPath}`;
+  appendPopupLog(`Upload request started: ${repoPath}`);
+  let existingSha = undefined;
+  const getResp = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch)}`, { headers: ghHeaders });
+  if (getResp.ok) {
+    const existingJson = await getResp.json();
+    existingSha = existingJson.sha;
+    if (stripHeader(fromBase64Utf8(existingJson.content || ""), prefix) === stripHeader(content, prefix)) {
+      setStep("step-uploaded", { ok: true, detail: `Already up to date: ${repoPath}` });
+      appendPopupLog(`Skipped upload (identical code): ${repoPath}`);
+      return { status: "skipped", path: repoPath };
+    }
+  } else if (getResp.status !== 404) {
+    throw new Error(`GitHub GET failed (HTTP ${getResp.status})`);
+  }
+
+  const commitMsg = `feat(leetcode): add ${filename.replace(/\.[^.]+$/, "")} (${payload.question.difficulty}) [${topicFolder}]`;
+  const putResp = await fetch(apiUrl, {
+    method: "PUT",
+    headers: ghHeaders,
+    body: JSON.stringify({
+      message: commitMsg,
+      content: toBase64Utf8(content),
+      branch,
+      ...(existingSha ? { sha: existingSha } : {}),
+    }),
+  });
+  if (!putResp.ok) {
+    const errText = (await putResp.text()).slice(0, 200);
+    setStep("step-uploaded", { ok: false, detail: `HTTP ${putResp.status}` });
+    throw new Error(`GitHub PUT failed (HTTP ${putResp.status}): ${errText}`);
+  }
+
+  const putJson = await putResp.json();
+  const commitSha = putJson?.commit?.sha || "";
+  const commitUrl = putJson?.commit?.html_url || "";
+  setStep("step-uploaded", { ok: true, detail: repoPath });
+  const shaLi = document.getElementById("step-sha");
+  shaLi.className = "ok";
+  shaLi.querySelector(".dot").textContent = "✓";
+  shaLi.querySelector(".val").innerHTML = commitUrl
+    ? `<a href="${commitUrl}" target="_blank" rel="noreferrer">${commitSha.slice(0, 7)}</a>`
+    : commitSha;
+  appendPopupLog(`Upload completed: ${repoPath} (${commitSha.slice(0, 7)})`);
+  return { status: "synced", path: repoPath, commitSha, commitUrl };
+}
+
 async function loadState() {
   const data = await chrome.storage.local.get([
     "githubOwner",
@@ -92,7 +307,7 @@ async function loadState() {
   if (data.syncPipeline) {
     renderPipeline(data.syncPipeline);
   } else {
-    statusText.textContent = "Save settings, click Ping SW or Test GitHub, then click Sync Latest Accepted Submission.";
+    statusText.textContent = "Save settings, click Test GitHub, then click Sync Latest Accepted Submission.";
   }
 
   if (data.retryQueue?.length) {
@@ -118,7 +333,7 @@ pingBtn.addEventListener("click", () => {
     const runtimeErr = chrome.runtime.lastError ? chrome.runtime.lastError.message : null;
     if (runtimeErr) {
       appendPopupLog(`PING failed: ${runtimeErr}`);
-      statusText.innerHTML = `<span class="err">Service worker unreachable:</span> ${runtimeErr}`;
+      statusText.innerHTML = `<span class="err">Service worker unreachable:</span> ${runtimeErr}. (Remove & re-add unpacked folder on chrome://extensions if needed; Manual Sync still works directly.)`;
       return;
     }
     if (!response?.ok) {
@@ -188,36 +403,42 @@ manualBtn.addEventListener("click", () => {
   const sentAt = new Date().toISOString().slice(11, 23);
   manualBtn.disabled = true;
   manualBtn.textContent = "Syncing latest accepted submission...";
-  statusText.textContent = "Sending sync request to background service worker...";
+  statusText.textContent = "Sending sync request...";
   logsPre.textContent = `[${sentAt}] Popup request sent`;
   logsDetails.open = true;
 
   chrome.runtime.sendMessage({ type: "SYNC_LATEST_ACCEPTED", sentAt }, (response) => {
-    // IMPORTANT: Read chrome.runtime.lastError synchronously BEFORE any async call.
     const runtimeErr = chrome.runtime.lastError ? chrome.runtime.lastError.message : null;
+
+    if (runtimeErr || !response) {
+      appendPopupLog(`SW messaging failed (${runtimeErr || "no response"}); running direct popup sync...`);
+      runDirectSyncFromPopup()
+        .then((res) => {
+          manualBtn.disabled = false;
+          manualBtn.textContent = "Sync Latest Accepted Submission";
+          if (res.status === "skipped") {
+            statusText.innerHTML = `<span class="ok">Already synced:</span> <code>${res.path}</code>`;
+          } else {
+            statusText.innerHTML = `<span class="ok">Uploaded:</span> <code>${res.path}</code>`;
+          }
+        })
+        .catch((err) => {
+          manualBtn.disabled = false;
+          manualBtn.textContent = "Sync Latest Accepted Submission";
+          const msg = err instanceof Error ? err.message : String(err);
+          appendPopupLog(`Direct sync error: ${msg}`);
+          statusText.innerHTML = `<span class="err">Sync failed:</span> ${msg}`;
+        });
+      return;
+    }
 
     manualBtn.disabled = false;
     manualBtn.textContent = "Sync Latest Accepted Submission";
-
     chrome.storage.local.get("syncPipeline", ({ syncPipeline }) => {
       if (syncPipeline) renderPipeline(syncPipeline);
-
-      if (runtimeErr) {
-        appendPopupLog(`Runtime messaging error: ${runtimeErr}`);
-        statusText.innerHTML = `<span class="err">Extension messaging error:</span> ${runtimeErr}`;
-        return;
-      }
-      if (!response) {
-        const fallback =
-          syncPipeline?.error ||
-          "Background service worker closed without returning a response (check chrome://extensions service worker console).";
-        appendPopupLog(`No response object: ${fallback}`);
-        statusText.innerHTML = `<span class="err">Sync failed:</span> ${fallback}`;
-        return;
-      }
       if (!response.ok) {
         const stageTag = response.stage ? ` [${response.stage}]` : "";
-        const errText = response.error || syncPipeline?.error || "Background handler returned ok: false without details.";
+        const errText = response.error || syncPipeline?.error || "Background handler returned ok: false.";
         statusText.innerHTML = `<span class="err">Sync failed${stageTag}:</span> ${errText}`;
         return;
       }
