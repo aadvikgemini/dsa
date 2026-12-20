@@ -31,8 +31,8 @@ This repository is a structured, long-term engineering record of my problem-solv
 <!-- PLATFORM:START -->
 | Platform | Solved | Breakdown / Rating | Source | Profile |
 | :--- | :---: | :--- | :--- | :--- |
-| **LeetCode** | `0` | Easy: `0` · Medium: `0` · Hard: `0` | Synced Repository | [Aadvik_Gemini](https://leetcode.com/u/Aadvik_Gemini/) |
-| **Codeforces** | `0` | Rating: `Unrated / Not yet rated` · Contests: `0 (local)` | Synced Repository | [AadvikGemini__](https://codeforces.com/profile/AadvikGemini__) |
+| **LeetCode** | `3` | Easy: `1` · Medium: `2` · Hard: `0` | LeetCode Profile + Repo | [Aadvik_Gemini](https://leetcode.com/u/Aadvik_Gemini/) |
+| **Codeforces** | `3` | Rating: `Unrated / Not yet rated` · Contests: `0` | Codeforces API | [AadvikGemini__](https://codeforces.com/profile/AadvikGemini__) |
 <!-- PLATFORM:END -->
 
 ---
@@ -48,7 +48,7 @@ This repository is a structured, long-term engineering record of my problem-solv
 | Two Pointers | `0` | Planned | [`LeetCode/Two-Pointers/`](./LeetCode/Two-Pointers) |
 | Sliding Window | `0` | Planned | [`LeetCode/Sliding-Window/`](./LeetCode/Sliding-Window) |
 | Binary Search | `0` | Planned | [`LeetCode/Binary-Search/`](./LeetCode/Binary-Search) |
-| Recursion | `0` | Planned | [`LeetCode/Recursion/`](./LeetCode/Recursion) |
+| Recursion | `1` | In Progress | [`LeetCode/Recursion/`](./LeetCode/Recursion) |
 | Linked Lists | `0` | Planned | [`LeetCode/Linked-List/`](./LeetCode/Linked-List) |
 | Stacks | `0` | Planned | [`LeetCode/Stack/`](./LeetCode/Stack) |
 | Queues | `0` | Planned | [`LeetCode/Queue/`](./LeetCode/Queue) |
@@ -69,11 +69,11 @@ Metrics below are calculated automatically by [`scripts/stats.py`](./scripts/sta
 <!-- STATS:START -->
 | Metric | Value |
 | :--- | :--- |
-| **Total Synced Solutions** | `0` |
-| **LeetCode Solutions** | `0` |
+| **Total Synced Solutions** | `1` |
+| **LeetCode Solutions** | `1` |
 | **Codeforces Solutions** | `0` |
-| **Topic Coverage** | `0 / 16` (`0%`) |
-| **Last Synchronization** | `2026-12-20 17:40 UTC` |
+| **Topic Coverage** | `1 / 16` (`6%`) |
+| **Last Synchronization** | `2026-12-20 18:26 UTC` |
 <!-- STATS:END -->
 
 ---
@@ -81,7 +81,9 @@ Metrics below are calculated automatically by [`scripts/stats.py`](./scripts/sta
 ## Featured Solutions
 
 <!-- FEATURED:START -->
-_No solutions synced yet. Once your first accepted submission is synced via the Chrome extension or `scripts/sync.py`, featured solutions will appear here automatically._
+| Problem | Platform | Difficulty | Topic | Complexity | Solution |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| Add Two Numbers | LeetCode | Medium | Linked List, Math, Recursion | T: `—` / S: `—` | [`0002-add-two-numbers.cpp`](./LeetCode/Recursion/0002-add-two-numbers.cpp) |
 <!-- FEATURED:END -->
 
 ---
@@ -140,19 +142,3 @@ DSA/
 
 ---
 
-## Automation
-
-Because LeetCode does not offer an official public API for exporting accepted submissions, this repository uses a **browser-side Manifest V3 Chrome Extension** paired with **GitHub REST API commits** and **GitHub Actions**:
-
-1. **Detection:** When you submit on LeetCode, the extension monitors `/submissions/detail/<id>/check/` and triggers **only** when `status_msg === "Accepted"`.
-2. **Metadata & Code Fetch:** Using your active browser session (no cookies or passwords are ever exported or stored), it queries LeetCode's GraphQL endpoint for the exact accepted source code, difficulty, and topic tags.
-3. **Deduplication & Commit:** It routes the solution to the right `LeetCode/<Topic>/` folder, prepends standardized metadata, checks for identical existing code to prevent duplicate commits, and commits directly to GitHub with exponential-backoff retry + offline queueing.
-4. **Stats Refresh:** GitHub Actions runs [`scripts/stats.py`](./scripts/stats.py) to recalculate counts and update this `README.md`.
-
-For full Mac installation, GitHub token setup, and troubleshooting, see [**`docs/SETUP.md`**](./docs/SETUP.md).
-
----
-
-## Contribution Philosophy
-
-Every commit in this repository corresponds to an actual solved problem, algorithmic refinement, or tooling/documentation improvement. No empty commits, artificial activity, or unverified solutions are ever added. See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for conventions.
