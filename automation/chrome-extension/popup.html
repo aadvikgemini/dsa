@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DSA GitHub Sync</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="container">
+    <header>
+      <h1>DSA GitHub Sync</h1>
+      <p class="subtitle">LeetCode Accepted → GitHub Commit</p>
+    </header>
+
+    <form id="config-form">
+      <label>
+        GitHub Username
+        <input type="text" id="owner" placeholder="aadvikgemini" required />
+      </label>
+
+      <label>
+        Repository Name
+        <input type="text" id="repo" placeholder="DSA" required />
+      </label>
+
+      <label>
+        Branch
+        <input type="text" id="branch" placeholder="main" required />
+      </label>
+
+      <label>
+        GitHub Personal Access Token (PAT)
+        <input type="password" id="token" placeholder="github_pat_..." required />
+      </label>
+
+      <div class="actions">
+        <button type="submit" id="save-btn">Save Settings</button>
+        <button type="button" id="test-btn" class="secondary">Test Connection</button>
+      </div>
+    </form>
+
+    <section class="status-box" id="status-box">
+      <div class="status-label">Status</div>
+      <div id="status-text">Configure your GitHub token to enable auto-sync.</div>
+    </section>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

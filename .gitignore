@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Environment & Secrets (NEVER commit credentials or cookies)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+cookies.json
+session.json
+
+# Local sync state / caches
+.sync_cache.json
+.DS_Store
+Thumbs.db
+
+# IDE / Editors
+.vscode/
+.idea/
+*.swp
+*.swo
