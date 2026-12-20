@@ -5,6 +5,7 @@ const tokenEl = document.getElementById("token");
 const statusText = document.getElementById("status-text");
 const manualBtn = document.getElementById("manual-sync-btn");
 const pingBtn = document.getElementById("ping-btn");
+const clearTokenBtn = document.getElementById("clear-token-btn");
 const logsPre = document.getElementById("logs-pre");
 const logsDetails = document.getElementById("logs-details");
 
@@ -35,6 +36,62 @@ const LANG_EXT = {
   java: ".java", javascript: ".js", typescript: ".ts", golang: ".go",
   go: ".go", rust: ".rs", csharp: ".cs", kotlin: ".kt", swift: ".swift",
 };
+
+function validateRepoConfig(owner, repo, branch) {
+  const slugPattern = /^[a-zA-Z0-9._-]+$/;
+  if (!slugPattern.test(owner) || owner === "." || owner === "..") {
+    throw new Error("Invalid GitHub owner name.");
+  }
+  if (!slugPattern.test(repo) || repo === "." || repo === "..") {
+    throw new Error("Invalid GitHub repository name.");
+  }
+  if (
+    !branch ||
+    branch.includes("..") ||
+    branch.startsWith("/") ||
+    branch.endsWith("/") ||
+    /[\s~^:?*\[\\]/.test(branch)
+  ) {
+    throw new Error("Invalid GitHub branch name.");
+  }
+}
+
+function setStatusMessage(kind, prefixText, messageText, codeText = "") {
+  statusText.replaceChildren();
+  if (prefixText) {
+    const span = document.createElement("span");
+    if (kind === "ok" || kind === "err") span.className = kind;
+    span.textContent = prefixText;
+    statusText.appendChild(span);
+    statusText.appendChild(document.createTextNode(" "));
+  }
+  if (messageText) {
+    statusText.appendChild(document.createTextNode(messageText));
+  }
+  if (codeText) {
+    const codeEl = document.createElement("code");
+    codeEl.textContent = codeText;
+    statusText.appendChild(codeEl);
+  }
+}
+
+function setCommitShaDisplay(shaVal, commitSha, commitUrl) {
+  shaVal.replaceChildren();
+  if (
+    commitUrl &&
+    commitSha !== "unchanged" &&
+    commitUrl.startsWith("https://github.com/")
+  ) {
+    const link = document.createElement("a");
+    link.href = commitUrl;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    link.textContent = commitSha.slice(0, 7);
+    shaVal.appendChild(link);
+  } else {
+    shaVal.textContent = commitSha;
+  }
+}
 
 function resolveExt(langSlug, languageName) {
   const s = String(langSlug || "").trim().toLowerCase();
@@ -129,11 +186,7 @@ function renderPipeline(pipeline) {
   if (pipeline.commitSha) {
     shaLi.className = "ok";
     shaDot.textContent = "✓";
-    if (pipeline.commitUrl && pipeline.commitSha !== "unchanged") {
-      shaVal.innerHTML = `<a href="${pipeline.commitUrl}" target="_blank" rel="noreferrer">${pipeline.commitSha.slice(0, 7)}</a>`;
-    } else {
-      shaVal.textContent = pipeline.commitSha;
-    }
+    setCommitShaDisplay(shaVal, pipeline.commitSha, pipeline.commitUrl);
   } else {
     shaDot.textContent = "○";
     shaVal.textContent = "—";
@@ -145,19 +198,30 @@ function renderPipeline(pipeline) {
 
   if (pipeline.error) {
     const stageLabel = pipeline.failedStage ? ` [${pipeline.failedStage}]` : "";
-    statusText.innerHTML = `<span class="err">Error${stageLabel}:</span> ${pipeline.error}`;
+    setStatusMessage("err", `Error${stageLabel}:`, pipeline.error);
     logsDetails.open = true;
   } else if (pipeline.timestamp) {
-    statusText.innerHTML = `<small>Updated: ${pipeline.timestamp}</small>`;
+    statusText.replaceChildren();
+    const small = document.createElement("small");
+    small.textContent = `Updated: ${pipeline.timestamp}`;
+    statusText.appendChild(small);
   }
+}
+
+async function getEffectiveToken() {
+  const typed = tokenEl.value.trim();
+  if (typed) return typed;
+  const { githubToken } = await chrome.storage.local.get("githubToken");
+  return githubToken || "";
 }
 
 async function runDirectSyncFromPopup() {
   const owner = ownerEl.value.trim() || "aadvikgemini";
   const repo = repoEl.value.trim() || "DSA";
   const branch = branchEl.value.trim() || "main";
-  const token = tokenEl.value.trim();
+  validateRepoConfig(owner, repo, branch);
 
+  const token = await getEffectiveToken();
   if (!token) {
     throw new Error("GitHub PAT is not configured. Enter your PAT and click Save Settings.");
   }
@@ -194,6 +258,12 @@ async function runDirectSyncFromPopup() {
   if (!payload) {
     throw new Error(
       `Could not fetch from LeetCode tab (${lastTabErr}). Refresh the LeetCode tab (Cmd+R) and retry.`
+    );
+  }
+
+  if (payload.statusCode !== 10 && payload.statusDisplay !== "Accepted") {
+    throw new Error(
+      `Submission #${payload.submissionId} is not Accepted (status: ${payload.statusDisplay || payload.statusCode || "unknown"}).`
     );
   }
 
@@ -283,9 +353,7 @@ async function runDirectSyncFromPopup() {
   const shaLi = document.getElementById("step-sha");
   shaLi.className = "ok";
   shaLi.querySelector(".dot").textContent = "✓";
-  shaLi.querySelector(".val").innerHTML = commitUrl
-    ? `<a href="${commitUrl}" target="_blank" rel="noreferrer">${commitSha.slice(0, 7)}</a>`
-    : commitSha;
+  setCommitShaDisplay(shaLi.querySelector(".val"), commitSha, commitUrl);
   appendPopupLog(`Upload completed: ${repoPath} (${commitSha.slice(0, 7)})`);
   return { status: "synced", path: repoPath, commitSha, commitUrl };
 }
@@ -302,7 +370,11 @@ async function loadState() {
   ownerEl.value = data.githubOwner || "aadvikgemini";
   repoEl.value = data.githubRepo || "DSA";
   branchEl.value = data.githubBranch || "main";
-  tokenEl.value = data.githubToken || "";
+  // Never prefill raw PAT into DOM input; indicate saved state via placeholder.
+  tokenEl.value = "";
+  tokenEl.placeholder = data.githubToken
+    ? "Token saved (enter new PAT to replace)"
+    : "github_pat_...";
 
   if (data.syncPipeline) {
     renderPipeline(data.syncPipeline);
@@ -311,19 +383,42 @@ async function loadState() {
   }
 
   if (data.retryQueue?.length) {
-    statusText.innerHTML += `<br><small>Queued for retry: ${data.retryQueue.length}</small>`;
+    const br = document.createElement("br");
+    const small = document.createElement("small");
+    small.textContent = `Queued for retry: ${data.retryQueue.length}`;
+    statusText.appendChild(br);
+    statusText.appendChild(small);
   }
 }
 
 document.getElementById("config-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  await chrome.storage.local.set({
-    githubOwner: ownerEl.value.trim(),
-    githubRepo: repoEl.value.trim(),
-    githubBranch: branchEl.value.trim() || "main",
-    githubToken: tokenEl.value.trim(),
-  });
-  statusText.innerHTML = `<span class="ok">Settings saved locally.</span>`;
+  const owner = ownerEl.value.trim();
+  const repo = repoEl.value.trim();
+  const branch = branchEl.value.trim() || "main";
+  try {
+    validateRepoConfig(owner, repo, branch);
+  } catch (err) {
+    setStatusMessage("err", "Validation error:", err.message);
+    return;
+  }
+
+  const updates = { githubOwner: owner, githubRepo: repo, githubBranch: branch };
+  const typedToken = tokenEl.value.trim();
+  if (typedToken) {
+    updates.githubToken = typedToken;
+    tokenEl.value = "";
+    tokenEl.placeholder = "Token saved (enter new PAT to replace)";
+  }
+  await chrome.storage.local.set(updates);
+  setStatusMessage("ok", "Settings saved locally.", "");
+});
+
+clearTokenBtn.addEventListener("click", async () => {
+  await chrome.storage.local.remove(["githubToken"]);
+  tokenEl.value = "";
+  tokenEl.placeholder = "github_pat_...";
+  setStatusMessage("ok", "Stored GitHub PAT cleared.", "");
 });
 
 pingBtn.addEventListener("click", () => {
@@ -333,16 +428,20 @@ pingBtn.addEventListener("click", () => {
     const runtimeErr = chrome.runtime.lastError ? chrome.runtime.lastError.message : null;
     if (runtimeErr) {
       appendPopupLog(`PING failed: ${runtimeErr}`);
-      statusText.innerHTML = `<span class="err">Service worker unreachable:</span> ${runtimeErr}. (Remove & re-add unpacked folder on chrome://extensions if needed; Manual Sync still works directly.)`;
+      setStatusMessage(
+        "err",
+        "Service worker unreachable:",
+        `${runtimeErr}. (Remove & re-add unpacked folder on chrome://extensions if needed; Manual Sync still works directly.)`
+      );
       return;
     }
     if (!response?.ok) {
       appendPopupLog(`PING invalid response: ${JSON.stringify(response)}`);
-      statusText.innerHTML = `<span class="err">Service worker returned unexpected response.</span>`;
+      setStatusMessage("err", "Service worker returned unexpected response.", "");
       return;
     }
     appendPopupLog(`PING OK (worker v${response.version})`);
-    statusText.innerHTML = `<span class="ok">Message channel OK (worker v${response.version}).</span>`;
+    setStatusMessage("ok", `Message channel OK (worker v${response.version}).`, "");
   });
 });
 
@@ -350,9 +449,16 @@ document.getElementById("test-btn").addEventListener("click", async () => {
   const owner = ownerEl.value.trim();
   const repo = repoEl.value.trim();
   const branch = branchEl.value.trim() || "main";
-  const token = tokenEl.value.trim();
+  try {
+    validateRepoConfig(owner, repo, branch);
+  } catch (err) {
+    setStatusMessage("err", "Validation error:", err.message);
+    return;
+  }
+
+  const token = await getEffectiveToken();
   if (!token) {
-    statusText.innerHTML = `<span class="err">Please enter a GitHub PAT first.</span>`;
+    setStatusMessage("err", "Please enter and save a GitHub PAT first.", "");
     return;
   }
   statusText.textContent = "Testing GitHub authentication, write access, and branch...";
@@ -364,15 +470,15 @@ document.getElementById("test-btn").addEventListener("click", async () => {
       },
     });
     if (!resp.ok) {
-      const errBody = await resp.text();
+      const errBody = (await resp.text()).slice(0, 200);
       setStep("step-auth", { ok: false, detail: `HTTP ${resp.status}` });
-      statusText.innerHTML = `<span class="err">GitHub returned HTTP ${resp.status}:</span> ${errBody}`;
+      setStatusMessage("err", `GitHub returned HTTP ${resp.status}:`, errBody);
       return;
     }
     const repoJson = await resp.json();
     if (repoJson.permissions && repoJson.permissions.push === false) {
       setStep("step-auth", { ok: false, detail: "Read-only token" });
-      statusText.innerHTML = `<span class="err">Token has read-only access. Grant 'Contents: Read and write'.</span>`;
+      setStatusMessage("err", "Token has read-only access.", "Grant 'Contents: Read and write'.");
       return;
     }
 
@@ -387,15 +493,15 @@ document.getElementById("test-btn").addEventListener("click", async () => {
     );
     if (!branchResp.ok) {
       setStep("step-auth", { ok: false, detail: `Branch '${branch}' not found` });
-      statusText.innerHTML = `<span class="err">Branch '${branch}' not found (HTTP ${branchResp.status}).</span>`;
+      setStatusMessage("err", `Branch '${branch}' not found`, `(HTTP ${branchResp.status}).`);
       return;
     }
 
     setStep("step-auth", { ok: true, detail: `Connected to ${owner}/${repo} (${branch})` });
-    statusText.innerHTML = `<span class="ok">GitHub auth, write access, and branch '${branch}' verified.</span>`;
+    setStatusMessage("ok", `GitHub auth, write access, and branch '${branch}' verified.`, "");
   } catch (err) {
     setStep("step-auth", { ok: false, detail: err.message });
-    statusText.innerHTML = `<span class="err">Network error: ${err.message}</span>`;
+    setStatusMessage("err", "Network error:", err.message);
   }
 });
 
@@ -417,9 +523,9 @@ manualBtn.addEventListener("click", () => {
           manualBtn.disabled = false;
           manualBtn.textContent = "Sync Latest Accepted Submission";
           if (res.status === "skipped") {
-            statusText.innerHTML = `<span class="ok">Already synced:</span> <code>${res.path}</code>`;
+            setStatusMessage("ok", "Already synced:", "", res.path);
           } else {
-            statusText.innerHTML = `<span class="ok">Uploaded:</span> <code>${res.path}</code>`;
+            setStatusMessage("ok", "Uploaded:", "", res.path);
           }
         })
         .catch((err) => {
@@ -427,7 +533,7 @@ manualBtn.addEventListener("click", () => {
           manualBtn.textContent = "Sync Latest Accepted Submission";
           const msg = err instanceof Error ? err.message : String(err);
           appendPopupLog(`Direct sync error: ${msg}`);
-          statusText.innerHTML = `<span class="err">Sync failed:</span> ${msg}`;
+          setStatusMessage("err", "Sync failed:", msg);
         });
       return;
     }
@@ -439,13 +545,13 @@ manualBtn.addEventListener("click", () => {
       if (!response.ok) {
         const stageTag = response.stage ? ` [${response.stage}]` : "";
         const errText = response.error || syncPipeline?.error || "Background handler returned ok: false.";
-        statusText.innerHTML = `<span class="err">Sync failed${stageTag}:</span> ${errText}`;
+        setStatusMessage("err", `Sync failed${stageTag}:`, errText);
         return;
       }
       if (response.result?.status === "skipped") {
-        statusText.innerHTML = `<span class="ok">Already synced:</span> <code>${response.result.path}</code>`;
+        setStatusMessage("ok", "Already synced:", "", response.result.path);
       } else {
-        statusText.innerHTML = `<span class="ok">Uploaded:</span> <code>${response.result.path}</code>`;
+        setStatusMessage("ok", "Uploaded:", "", response.result.path);
       }
     });
   });

@@ -48,7 +48,7 @@ def format_codeforces_filename(
     """Format Codeforces filename like 0004A-watermelon.py."""
     ext = ext if ext.startswith(".") else f".{ext}"
     contest_str = str(contest_id).strip()
-    padded_contest = contest_str.zfill(4) if contest_str.isdigit() else contest_str
+    padded_contest = contest_str.zfill(4) if contest_str.isdigit() else slugify(contest_str)
     idx = re.sub(r"[^a-zA-Z0-9]", "", index.strip().upper())
     return f"{padded_contest}{idx}-{slugify(title)}{ext}"
 

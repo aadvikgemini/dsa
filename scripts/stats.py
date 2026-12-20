@@ -262,6 +262,12 @@ def render_stats_block(stats: dict[str, Any]) -> str:
     )
 
 
+def _escape_md_cell(value: Any) -> str:
+    """Escape Markdown table delimiters and newlines in dynamic metadata cells."""
+    text = str(value).replace("\r", " ").replace("\n", " ")
+    return text.replace("|", "\\|")
+
+
 def render_featured_block(stats: dict[str, Any]) -> str:
     """Render Featured Solutions from actual existing repository files."""
     solutions = sorted(stats["solutions"], key=lambda s: s["mtime"], reverse=True)[:5]
@@ -275,9 +281,9 @@ def render_featured_block(stats: dict[str, Any]) -> str:
         "| :--- | :--- | :---: | :--- | :--- | :--- |",
     ]
     for s in solutions:
-        comp = f"T: `{s['time_complexity']}` / S: `{s['space_complexity']}`"
+        comp = f"T: `{_escape_md_cell(s['time_complexity'])}` / S: `{_escape_md_cell(s['space_complexity'])}`"
         lines.append(
-            f"| {s['title']} | {s['platform']} | {s['difficulty']} | {s['topic']} | {comp} | [`{Path(s['rel_path']).name}`](./{s['rel_path']}) |"
+            f"| {_escape_md_cell(s['title'])} | {_escape_md_cell(s['platform'])} | {_escape_md_cell(s['difficulty'])} | {_escape_md_cell(s['topic'])} | {comp} | [`{Path(s['rel_path']).name}`](./{s['rel_path']}) |"
         )
     return "\n".join(lines)
 

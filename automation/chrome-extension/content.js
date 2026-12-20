@@ -22,6 +22,8 @@
   const SUBMISSION_QUERY = `
     query submissionDetails($submissionId: Int!) {
       submissionDetails(submissionId: $submissionId) {
+        statusCode
+        statusDisplay
         runtimeDisplay
         memoryDisplay
         code
@@ -82,8 +84,15 @@
         `Submission #${submissionId} details unavailable or empty (verify you are signed in to LeetCode).`
       );
     }
+    if (details.statusCode !== 10 && details.statusDisplay !== "Accepted") {
+      throw new Error(
+        `Submission #${submissionId} is not Accepted (status: ${details.statusDisplay || details.statusCode || "unknown"}).`
+      );
+    }
     return {
       submissionId: String(submissionId),
+      statusCode: details.statusCode,
+      statusDisplay: details.statusDisplay,
       code: details.code,
       language: details.lang?.verboseName || details.lang?.name || "Unknown",
       langSlug: details.lang?.name || "python3",

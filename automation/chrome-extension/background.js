@@ -258,7 +258,27 @@ async function githubRequest(url, token, options = {}) {
   });
 }
 
+function validateRepoConfig(owner, repo, branch) {
+  const slugPattern = /^[a-zA-Z0-9._-]+$/;
+  if (!slugPattern.test(owner) || owner === "." || owner === "..") {
+    throw new Error("Invalid GitHub owner name.");
+  }
+  if (!slugPattern.test(repo) || repo === "." || repo === "..") {
+    throw new Error("Invalid GitHub repository name.");
+  }
+  if (
+    !branch ||
+    branch.includes("..") ||
+    branch.startsWith("/") ||
+    branch.endsWith("/") ||
+    /[\s~^:?*\[\\]/.test(branch)
+  ) {
+    throw new Error("Invalid GitHub branch name.");
+  }
+}
+
 async function verifyGitHubAuth(cfg) {
+  validateRepoConfig(cfg.owner, cfg.repo, cfg.branch);
   if (!cfg.token) {
     throw new Error("GitHub PAT is not configured. Save your token in the extension popup.");
   }
@@ -289,6 +309,19 @@ async function verifyGitHubAuth(cfg) {
 }
 
 async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
+  if (
+    payload &&
+    (payload.statusCode !== undefined || payload.statusDisplay !== undefined) &&
+    payload.statusCode !== 10 &&
+    payload.statusDisplay !== "Accepted"
+  ) {
+    const err = new Error(
+      `Refusing to sync non-accepted submission (status: ${payload.statusDisplay || payload.statusCode}).`
+    );
+    err.stage = "detected";
+    throw err;
+  }
+
   const cfg = await getConfig();
 
   await updatePipelineState(
@@ -569,6 +602,8 @@ async function fetchLatestFromOpenTabOrWorker() {
     `
     query submissionDetails($submissionId: Int!) {
       submissionDetails(submissionId: $submissionId) {
+        statusCode
+        statusDisplay
         runtimeDisplay
         memoryDisplay
         code
@@ -595,9 +630,16 @@ async function fetchLatestFromOpenTabOrWorker() {
   if (!details || !details.code || !details.question) {
     throw new Error(`Could not fetch source code for submission #${latest.id}.`);
   }
+  if (details.statusCode !== 10 && details.statusDisplay !== "Accepted") {
+    throw new Error(
+      `Submission #${latest.id} is not Accepted (status: ${details.statusDisplay || details.statusCode || "unknown"}).`
+    );
+  }
 
   return {
     submissionId: String(latest.id),
+    statusCode: details.statusCode,
+    statusDisplay: details.statusDisplay,
     code: details.code,
     language: details.lang?.verboseName || details.lang?.name || "Unknown",
     langSlug: details.lang?.name || "python3",
@@ -661,7 +703,7 @@ async function enqueueRetry(payload, errorMessage) {
   chrome.alarms.create("dsa_retry_sync", { delayInMinutes: 2 });
 }
 
-function handleRuntimeMessage(message, _sender, sendResponse) {
+function handleRuntimeMessage(message, sender, sendResponse) {
   let responded = false;
   const reply = (data) => {
     if (!responded) {
@@ -669,6 +711,21 @@ function handleRuntimeMessage(message, _sender, sendResponse) {
       sendResponse(data);
     }
   };
+
+  const ownExtId = typeof chrome !== "undefined" ? chrome.runtime?.id : undefined;
+  if (sender?.id && ownExtId && sender.id !== ownExtId) {
+    reply({ ok: false, stage: "auth", error: "Unauthorized message sender." });
+    return false;
+  }
+
+  const contentScriptOnly = new Set(["SYNC_PROGRESS", "SYNC_ACCEPTED_SUBMISSION", "SYNC_ERROR"]);
+  if (contentScriptOnly.has(message?.type) && sender?.tab) {
+    const tabUrl = sender.tab.url || "";
+    if (!tabUrl.startsWith("https://leetcode.com/")) {
+      reply({ ok: false, stage: "auth", error: "Unauthorized tab origin for LeetCode sync." });
+      return false;
+    }
+  }
 
   if (message?.type === "PING") {
     reply({ ok: true, stage: "ping", version: "1.1.2", timestamp: new Date().toISOString() });
@@ -779,6 +836,7 @@ if (typeof module !== "undefined" && module.exports) {
     syncLatestAcceptedSubmission,
     pushToGitHubWithRetry,
     sendTabMessage,
+    validateRepoConfig,
     resolveExtension,
     formatFilename,
     buildFileContent,

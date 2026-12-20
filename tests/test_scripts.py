@@ -21,6 +21,32 @@ class TestOrganize(unittest.TestCase):
     def test_codeforces_filename(self) -> None:
         self.assertEqual(organize.format_codeforces_filename(4, "A", "Watermelon"), "0004A-watermelon.py")
 
+    def test_codeforces_path_traversal_sanitized(self) -> None:
+        fn = organize.format_codeforces_filename("../../etc", "A", "Test")
+        self.assertNotIn("..", fn)
+        self.assertNotIn("/", fn)
+        self.assertEqual(fn, "etcA-test.py")
+
+    def test_markdown_table_cell_escaping(self) -> None:
+        rendered = stats.render_featured_block(
+            {
+                "solutions": [
+                    {
+                        "title": "Two | Sum\nInject",
+                        "platform": "LeetCode",
+                        "difficulty": "Easy",
+                        "topic": "Arrays | Hashing",
+                        "time_complexity": "O(n)",
+                        "space_complexity": "O(n)",
+                        "rel_path": "LeetCode/Arrays/0001-two-sum.py",
+                        "mtime": 1,
+                    }
+                ]
+            }
+        )
+        self.assertIn("Two \\| Sum Inject", rendered)
+        self.assertIn("Arrays \\| Hashing", rendered)
+
     def test_topic_priority(self) -> None:
         self.assertEqual(organize.resolve_leetcode_topic(["Array", "Dynamic Programming"]), "Dynamic-Programming")
         self.assertEqual(organize.resolve_leetcode_topic(["Hash Table", "Array"]), "Hashing")
@@ -57,7 +83,9 @@ class TestSyncAndStats(unittest.TestCase):
             orig_stats_cf = stats.CODEFORCES_DIR
             orig_readme = stats.README_PATH
             orig_root = stats.REPO_ROOT
+            orig_sync_root = sync.REPO_ROOT
             try:
+                sync.REPO_ROOT = tmp_path
                 sync.LEETCODE_DIR = tmp_path / "LeetCode"
                 sync.CODEFORCES_DIR = tmp_path / "Codeforces"
                 stats.LEETCODE_DIR = sync.LEETCODE_DIR
@@ -101,6 +129,7 @@ class TestSyncAndStats(unittest.TestCase):
                 self.assertEqual(computed["leetcode_synced"], 1)
                 self.assertEqual(computed["leetcode_difficulty"]["Easy"], 1)
             finally:
+                sync.REPO_ROOT = orig_sync_root
                 sync.LEETCODE_DIR = orig_lc
                 sync.CODEFORCES_DIR = orig_cf
                 stats.LEETCODE_DIR = orig_stats_lc

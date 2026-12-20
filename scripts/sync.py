@@ -69,6 +69,8 @@ def sync_solution(
 
     target_dir.mkdir(parents=True, exist_ok=True)
     target_path = target_dir / filename
+    if not target_path.resolve().is_relative_to(REPO_ROOT.resolve()):
+        raise ValueError(f"Refusing to write outside repository root: {target_path}")
 
     if target_path.exists():
         existing_text = target_path.read_text(encoding="utf-8")

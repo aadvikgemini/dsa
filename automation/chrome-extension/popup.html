@@ -31,13 +31,14 @@
 
       <label>
         GitHub Personal Access Token (PAT)
-        <input type="password" id="token" placeholder="github_pat_..." required />
+        <input type="password" id="token" placeholder="github_pat_..." autocomplete="off" />
       </label>
 
       <div class="actions">
         <button type="submit" id="save-btn">Save Settings</button>
         <button type="button" id="test-btn" class="secondary">Test GitHub</button>
         <button type="button" id="ping-btn" class="secondary">Ping SW</button>
+        <button type="button" id="clear-token-btn" class="secondary">Clear PAT</button>
       </div>
     </form>
 

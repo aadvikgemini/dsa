@@ -320,3 +320,67 @@ test("7. Successful upload response: live SYNC_ACCEPTED_SUBMISSION creates C++ f
   const decoded = Buffer.from(uploadedBody.content, "base64").toString("utf8");
   assert(decoded.startsWith("// Problem: Sum of Subarray Ranges"));
 });
+
+test("8. SEC-01: rejects unauthorized sender id and non-leetcode tab origin", async () => {
+  global.chrome = createMockChrome({ storageData: { githubToken: "ghp_test" } });
+  global.chrome.runtime.id = "expected-ext-id";
+  const bg = loadBackground();
+
+  const badExt = await new Promise((resolve) => {
+    bg.handleRuntimeMessage({ type: "PING" }, { id: "malicious-ext-id" }, resolve);
+  });
+  assert.equal(badExt.ok, false);
+  assert.equal(badExt.stage, "auth");
+
+  const badTab = await new Promise((resolve) => {
+    bg.handleRuntimeMessage(
+      { type: "SYNC_ACCEPTED_SUBMISSION", payload: {} },
+      { id: "expected-ext-id", tab: { url: "https://evil.example.com/" } },
+      resolve
+    );
+  });
+  assert.equal(badTab.ok, false);
+  assert.equal(badTab.stage, "auth");
+});
+
+test("9. SEC-01: rejects non-Accepted submission payload", async () => {
+  global.chrome = createMockChrome({ storageData: { githubToken: "ghp_test" } });
+  const bg = loadBackground();
+
+  const res = await invokeListener(bg.handleRuntimeMessage, {
+    type: "SYNC_ACCEPTED_SUBMISSION",
+    payload: {
+      submissionId: "555",
+      statusCode: 11,
+      statusDisplay: "Wrong Answer",
+      code: "int main(){}",
+      language: "C++",
+      langSlug: "cpp",
+      question: { id: "1", title: "Two Sum", slug: "two-sum", difficulty: "Easy", tags: ["Array"] },
+    },
+  });
+  assert.equal(res.resp.ok, false);
+  assert.match(res.resp.error, /non-accepted/i);
+});
+
+test("10. SEC-03: validateRepoConfig rejects path traversal and invalid owner/repo/branch", () => {
+  global.chrome = createMockChrome();
+  const bg = loadBackground();
+  assert.throws(() => bg.validateRepoConfig("../evil", "DSA", "main"), /Invalid GitHub owner/);
+  assert.throws(() => bg.validateRepoConfig("aadvikgemini", "DSA/other", "main"), /Invalid GitHub repository/);
+  assert.throws(() => bg.validateRepoConfig("aadvikgemini", "DSA", "main..bad"), /Invalid GitHub branch/);
+  assert.doesNotThrow(() => bg.validateRepoConfig("aadvikgemini", "DSA", "main"));
+});
+
+test("11. SEC-02 & SEC-05: popup.js has zero innerHTML and never prefills raw githubToken", () => {
+  const popupCode = fs.readFileSync(
+    path.resolve(__dirname, "../automation/chrome-extension/popup.js"),
+    "utf8"
+  );
+  assert.equal(popupCode.includes(".innerHTML"), false, "popup.js must not use innerHTML");
+  assert.equal(
+    popupCode.includes("tokenEl.value = data.githubToken"),
+    false,
+    "popup.js must not prefill raw PAT into DOM input"
+  );
+});
