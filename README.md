@@ -140,19 +140,3 @@ DSA/
 
 ---
 
-## Automation
-
-Because LeetCode does not offer an official public API for exporting accepted submissions, this repository uses a **browser-side Manifest V3 Chrome Extension** paired with **GitHub REST API commits** and **GitHub Actions**:
-
-1. **Detection:** When you submit on LeetCode, the extension monitors `/submissions/detail/<id>/check/` and triggers **only** when `status_msg === "Accepted"`.
-2. **Metadata & Code Fetch:** Using your active browser session (no cookies or passwords are ever exported or stored), it queries LeetCode's GraphQL endpoint for the exact accepted source code, difficulty, and topic tags.
-3. **Deduplication & Commit:** It routes the solution to the right `LeetCode/<Topic>/` folder, prepends standardized metadata, checks for identical existing code to prevent duplicate commits, and commits directly to GitHub with exponential-backoff retry + offline queueing.
-4. **Stats Refresh:** GitHub Actions runs [`scripts/stats.py`](./scripts/stats.py) to recalculate counts and update this `README.md`.
-
-For full Mac installation, GitHub token setup, and troubleshooting, see [**`docs/SETUP.md`**](./docs/SETUP.md).
-
----
-
-## Contribution Philosophy
-
-Every commit in this repository corresponds to an actual solved problem, algorithmic refinement, or tooling/documentation improvement. No empty commits, artificial activity, or unverified solutions are ever added. See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for conventions.
