@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "DSA GitHub Sync (LeetCode)",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Automatically syncs Accepted LeetCode submissions to your GitHub DSA repository with metadata and topic organization.",
   "permissions": [
     "storage",
-    "alarms"
+    "alarms",
+    "cookies"
   ],
   "host_permissions": [
     "https://leetcode.com/*",
@@ -17,14 +18,14 @@
   "content_scripts": [
     {
       "matches": ["https://leetcode.com/problems/*"],
+      "js": ["injected.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://leetcode.com/problems/*"],
       "js": ["content.js"],
       "run_at": "document_start"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": ["injected.js"],
-      "matches": ["https://leetcode.com/*"]
     }
   ],
   "action": {

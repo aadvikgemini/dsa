@@ -1,10 +1,4 @@
 (() => {
-  // Inject page-world fetch interceptor as early as possible.
-  const script = document.createElement("script");
-  script.src = chrome.runtime.getURL("injected.js");
-  script.onload = () => script.remove();
-  (document.head || document.documentElement).appendChild(script);
-
   const SUBMISSION_QUERY = `
     query submissionDetails($submissionId: Int!) {
       submissionDetails(submissionId: $submissionId) {
@@ -28,13 +22,24 @@
     }
   `;
 
+  function getCsrfToken() {
+    const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
   async function fetchSubmissionDetails(submissionId) {
+    const headers = {
+      "Content-Type": "application/json",
+    };
+    const csrf = getCsrfToken();
+    if (csrf) {
+      headers["x-csrftoken"] = csrf;
+    }
+
     const resp = await fetch("https://leetcode.com/graphql", {
       method: "POST",
       credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify({
         query: SUBMISSION_QUERY,
         variables: { submissionId: Number(submissionId) },
@@ -45,26 +50,47 @@
       throw new Error(`LeetCode GraphQL returned HTTP ${resp.status}`);
     }
     const json = await resp.json();
+    if (json?.errors?.length) {
+      throw new Error(json.errors[0].message || "LeetCode GraphQL error");
+    }
     const details = json?.data?.submissionDetails;
     if (!details || !details.code || !details.question) {
-      throw new Error("Incomplete submission details returned by LeetCode GraphQL");
+      throw new Error("Incomplete submission details returned by LeetCode GraphQL (are you signed in?)");
     }
     return details;
+  }
+
+  function sendMessageAsync(message) {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage(message, (response) => {
+        if (chrome.runtime.lastError) {
+          resolve({ ok: false, error: chrome.runtime.lastError.message });
+          return;
+        }
+        resolve(response || { ok: false, error: "No response from background service worker" });
+      });
+    });
   }
 
   window.addEventListener("message", async (event) => {
     if (event.origin !== window.location.origin) return;
     if (event.data?.type !== "DSA_LEETCODE_ACCEPTED") return;
 
-    const { submissionId } = event.data;
+    const { submissionId, titleSlug } = event.data;
+    await sendMessageAsync({
+      type: "SYNC_PROGRESS",
+      stage: "detected",
+      detail: `Accepted submission #${submissionId}${titleSlug ? ` (${titleSlug})` : ""}`,
+    });
+
     try {
       const details = await fetchSubmissionDetails(submissionId);
-      chrome.runtime.sendMessage({
+      const res = await sendMessageAsync({
         type: "SYNC_ACCEPTED_SUBMISSION",
         payload: {
           submissionId: String(submissionId),
           code: details.code,
-          language: details.lang?.verboseName || details.lang?.name || "Python",
+          language: details.lang?.verboseName || details.lang?.name || "Unknown",
           langSlug: details.lang?.name || "python3",
           runtime: details.runtimeDisplay || "",
           memory: details.memoryDisplay || "",
@@ -77,10 +103,16 @@
           },
         },
       });
+      if (!res.ok) {
+        console.error("[DSA GitHub Sync] Upload failed:", res.error);
+      }
     } catch (err) {
-      chrome.runtime.sendMessage({
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[DSA GitHub Sync] Fetch error:", msg);
+      await sendMessageAsync({
         type: "SYNC_ERROR",
-        error: err instanceof Error ? err.message : String(err),
+        stage: "fetch",
+        error: msg,
       });
     }
   });

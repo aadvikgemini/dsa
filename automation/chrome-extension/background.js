@@ -69,13 +69,28 @@ const LANG_EXT = {
   python: ".py",
   python3: ".py",
   cpp: ".cpp",
+  "c++": ".cpp",
   c: ".c",
   java: ".java",
   javascript: ".js",
   typescript: ".ts",
   golang: ".go",
+  go: ".go",
   rust: ".rs",
+  csharp: ".cs",
+  kotlin: ".kt",
+  swift: ".swift",
 };
+
+function resolveExtension(langSlug, languageName) {
+  const slugKey = String(langSlug || "").trim().toLowerCase();
+  if (LANG_EXT[slugKey]) return LANG_EXT[slugKey];
+  const nameKey = String(languageName || "").trim().toLowerCase();
+  if (LANG_EXT[nameKey]) return LANG_EXT[nameKey];
+  if (nameKey.includes("c++")) return ".cpp";
+  if (nameKey.includes("python")) return ".py";
+  return ".py";
+}
 
 function resolveTopicFolder(tags) {
   const matched = new Set();
@@ -99,17 +114,21 @@ function slugify(text) {
   );
 }
 
-function formatFilename(question, langSlug) {
+function formatFilename(question, langSlug, languageName) {
   const num = String(question.id || "").trim();
   const padded = /^\d+$/.test(num) ? num.padStart(4, "0") : slugify(num);
-  const ext = LANG_EXT[String(langSlug || "").toLowerCase()] || ".py";
+  const ext = resolveExtension(langSlug, languageName);
   return `${padded}-${slugify(question.slug || question.title)}${ext}`;
+}
+
+function commentPrefixForExt(ext) {
+  return ext === ".py" ? "#" : "//";
 }
 
 function buildFileContent(payload, topicFolder) {
   const { question, language, langSlug, code, submissionId } = payload;
-  const ext = LANG_EXT[String(langSlug || "").toLowerCase()] || ".py";
-  const prefix = ext === ".py" ? "#" : "//";
+  const ext = resolveExtension(langSlug, language);
+  const prefix = commentPrefixForExt(ext);
   const topicText = (question.tags || []).join(", ") || topicFolder;
   const header = [
     `${prefix} Problem: ${question.title}`,
@@ -173,8 +192,19 @@ async function getConfig() {
   };
 }
 
+async function setPipelineState(partial) {
+  const { syncPipeline = {} } = await chrome.storage.local.get("syncPipeline");
+  const next = {
+    ...syncPipeline,
+    ...partial,
+    timestamp: new Date().toISOString(),
+  };
+  await chrome.storage.local.set({ syncPipeline: next });
+  return next;
+}
+
 async function githubRequest(url, token, options = {}) {
-  const resp = await fetch(url, {
+  return fetch(url, {
     ...options,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -184,21 +214,57 @@ async function githubRequest(url, token, options = {}) {
       ...(options.headers || {}),
     },
   });
-  return resp;
+}
+
+async function verifyGitHubAuth(cfg) {
+  if (!cfg.token) {
+    throw new Error("GitHub PAT is not configured. Open the popup and save your token.");
+  }
+  const repoResp = await githubRequest(
+    `https://api.github.com/repos/${cfg.owner}/${cfg.repo}`,
+    cfg.token
+  );
+  if (!repoResp.ok) {
+    const errBody = await repoResp.text();
+    throw new Error(
+      `GitHub auth/repo check failed (HTTP ${repoResp.status} for ${cfg.owner}/${cfg.repo}): ${errBody}`
+    );
+  }
+  const repoJson = await repoResp.json();
+  if (repoJson.permissions && repoJson.permissions.push === false) {
+    throw new Error("GitHub PAT has read-only access. Grant 'Contents: Read and write' permission.");
+  }
+  return repoJson;
 }
 
 async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
   const cfg = await getConfig();
-  if (!cfg.token) {
-    throw new Error("GitHub token not configured. Open the extension popup to set your PAT.");
-  }
 
-  if (cfg.syncedSubmissions[payload.submissionId]) {
-    return { status: "skipped", reason: "already_synced" };
-  }
+  await setPipelineState({
+    detected: {
+      ok: true,
+      detail: `Submission #${payload.submissionId} (${payload.question.title})`,
+    },
+    fetched: {
+      ok: true,
+      detail: `${payload.language} (${payload.code.length} chars)`,
+    },
+    githubAuth: null,
+    uploaded: null,
+    commitSha: "",
+    commitUrl: "",
+    error: "",
+  });
+
+  await verifyGitHubAuth(cfg);
+  await setPipelineState({
+    githubAuth: { ok: true, detail: `Authenticated to ${cfg.owner}/${cfg.repo} (${cfg.branch})` },
+  });
 
   const topicFolder = resolveTopicFolder(payload.question.tags);
-  const filename = formatFilename(payload.question, payload.langSlug);
+  const ext = resolveExtension(payload.langSlug, payload.language);
+  const prefix = commentPrefixForExt(ext);
+  const filename = formatFilename(payload.question, payload.langSlug, payload.language);
   const repoPath = `LeetCode/${topicFolder}/${filename}`;
   const content = buildFileContent(payload, topicFolder);
   const apiUrl = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${repoPath}`;
@@ -210,15 +276,21 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
       if (getResp.ok) {
         const existingJson = await getResp.json();
         existingSha = existingJson.sha;
-        const existingCode = stripHeader(fromBase64Utf8(existingJson.content || ""));
-        const newCode = stripHeader(content);
+        const existingCode = stripHeader(fromBase64Utf8(existingJson.content || ""), prefix);
+        const newCode = stripHeader(content, prefix);
         if (existingCode === newCode) {
           cfg.syncedSubmissions[payload.submissionId] = Date.now();
           await chrome.storage.local.set({ syncedSubmissions: cfg.syncedSubmissions });
+          await setPipelineState({
+            uploaded: { ok: true, detail: `Already up to date: ${repoPath}` },
+            commitSha: "unchanged",
+            error: "",
+          });
           return { status: "skipped", reason: "identical_code", path: repoPath };
         }
       } else if (getResp.status !== 404) {
-        throw new Error(`GitHub GET failed with HTTP ${getResp.status}`);
+        const errText = await getResp.text();
+        throw new Error(`GitHub GET failed (HTTP ${getResp.status}): ${errText}`);
       }
 
       const commitMsg = `feat(leetcode): add ${filename.replace(/\.[^.]+$/, "")} (${payload.question.difficulty}) [${topicFolder}]`;
@@ -233,6 +305,10 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
       });
 
       if (putResp.ok) {
+        const putJson = await putResp.json();
+        const commitSha = putJson?.commit?.sha || "";
+        const commitUrl = putJson?.commit?.html_url || "";
+
         cfg.syncedSubmissions[payload.submissionId] = Date.now();
         await chrome.storage.local.set({
           syncedSubmissions: cfg.syncedSubmissions,
@@ -240,17 +316,25 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
             status: "success",
             path: repoPath,
             title: payload.question.title,
+            commitSha,
+            commitUrl,
             timestamp: new Date().toISOString(),
           },
         });
-        return { status: "synced", path: repoPath };
+        await setPipelineState({
+          uploaded: { ok: true, detail: repoPath },
+          commitSha,
+          commitUrl,
+          error: "",
+        });
+        return { status: "synced", path: repoPath, commitSha, commitUrl };
       }
 
       if (putResp.status >= 400 && putResp.status < 500 && putResp.status !== 409 && putResp.status !== 429) {
         const errText = await putResp.text();
-        throw new Error(`GitHub PUT failed (${putResp.status}): ${errText}`);
+        throw new Error(`GitHub PUT failed (HTTP ${putResp.status}): ${errText}`);
       }
-      throw new Error(`Transient GitHub error (${putResp.status})`);
+      throw new Error(`Transient GitHub error (HTTP ${putResp.status})`);
     } catch (err) {
       if (attempt === maxAttempts) {
         throw err;
@@ -258,6 +342,134 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
       await new Promise((resolve) => setTimeout(resolve, 1000 * Math.pow(2, attempt - 1)));
     }
   }
+}
+
+async function leetcodeGraphql(query, variables = {}) {
+  const csrfCookie = await chrome.cookies.get({
+    url: "https://leetcode.com",
+    name: "csrftoken",
+  });
+  const headers = {
+    "Content-Type": "application/json",
+    Referer: "https://leetcode.com/",
+  };
+  if (csrfCookie?.value) {
+    headers["x-csrftoken"] = csrfCookie.value;
+  }
+
+  const resp = await fetch("https://leetcode.com/graphql", {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({ query, variables }),
+  });
+
+  if (!resp.ok) {
+    throw new Error(`LeetCode GraphQL returned HTTP ${resp.status}`);
+  }
+  const json = await resp.json();
+  if (json?.errors?.length) {
+    throw new Error(json.errors[0].message || "LeetCode GraphQL error");
+  }
+  return json.data;
+}
+
+async function syncLatestAcceptedSubmission() {
+  await setPipelineState({
+    detected: null,
+    fetched: null,
+    githubAuth: null,
+    uploaded: null,
+    commitSha: "",
+    commitUrl: "",
+    error: "",
+  });
+
+  const userData = await leetcodeGraphql(`
+    query globalData {
+      userStatus {
+        username
+        isSignedIn
+      }
+    }
+  `);
+  const userStatus = userData?.userStatus;
+  if (!userStatus?.isSignedIn || !userStatus?.username) {
+    throw new Error("Not signed in to LeetCode in Chrome. Sign in at leetcode.com and try again.");
+  }
+
+  const recentData = await leetcodeGraphql(
+    `
+    query recentAcSubmissions($username: String!, $limit: Int!) {
+      recentAcSubmissionList(username: $username, limit: $limit) {
+        id
+        title
+        titleSlug
+        timestamp
+      }
+    }
+  `,
+    { username: userStatus.username, limit: 1 }
+  );
+
+  const latest = recentData?.recentAcSubmissionList?.[0];
+  if (!latest?.id) {
+    throw new Error(`No recent accepted submissions found for ${userStatus.username}.`);
+  }
+
+  await setPipelineState({
+    detected: {
+      ok: true,
+      detail: `Latest Accepted #${latest.id} (${latest.title})`,
+    },
+  });
+
+  const detailsData = await leetcodeGraphql(
+    `
+    query submissionDetails($submissionId: Int!) {
+      submissionDetails(submissionId: $submissionId) {
+        runtimeDisplay
+        memoryDisplay
+        code
+        lang {
+          name
+          verboseName
+        }
+        question {
+          questionFrontendId
+          title
+          titleSlug
+          difficulty
+          topicTags {
+            name
+          }
+        }
+      }
+    }
+  `,
+    { submissionId: Number(latest.id) }
+  );
+
+  const details = detailsData?.submissionDetails;
+  if (!details || !details.code || !details.question) {
+    throw new Error(`Could not fetch source code for submission #${latest.id}.`);
+  }
+
+  return pushToGitHubWithRetry({
+    submissionId: String(latest.id),
+    code: details.code,
+    language: details.lang?.verboseName || details.lang?.name || "Unknown",
+    langSlug: details.lang?.name || "python3",
+    runtime: details.runtimeDisplay || "",
+    memory: details.memoryDisplay || "",
+    question: {
+      id: details.question.questionFrontendId,
+      title: details.question.title,
+      slug: details.question.titleSlug,
+      difficulty: details.question.difficulty,
+      tags: (details.question.topicTags || []).map((t) => t.name),
+    },
+  });
 }
 
 async function enqueueRetry(payload, errorMessage) {
@@ -275,10 +487,24 @@ async function enqueueRetry(payload, errorMessage) {
       timestamp: new Date().toISOString(),
     },
   });
+  await setPipelineState({
+    uploaded: { ok: false, detail: "Upload failed (queued for retry)" },
+    error: errorMessage,
+  });
   chrome.alarms.create("dsa_retry_sync", { delayInMinutes: 2 });
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "SYNC_PROGRESS") {
+    if (message.stage === "detected") {
+      setPipelineState({
+        detected: { ok: true, detail: message.detail },
+        error: "",
+      }).then(() => sendResponse({ ok: true }));
+      return true;
+    }
+  }
+
   if (message?.type === "SYNC_ACCEPTED_SUBMISSION") {
     pushToGitHubWithRetry(message.payload)
       .then((res) => sendResponse({ ok: true, result: res }))
@@ -290,15 +516,33 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "SYNC_LATEST_ACCEPTED") {
+    syncLatestAcceptedSubmission()
+      .then((res) => sendResponse({ ok: true, result: res }))
+      .catch(async (err) => {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        await setPipelineState({ error: errMsg });
+        sendResponse({ ok: false, error: errMsg });
+      });
+    return true;
+  }
+
   if (message?.type === "SYNC_ERROR") {
-    chrome.storage.local.set({
-      lastSync: {
-        status: "error",
-        title: "LeetCode Fetch",
-        error: message.error,
-        timestamp: new Date().toISOString(),
-      },
+    setPipelineState({
+      fetched: { ok: false, detail: "Failed to fetch submission source code" },
+      error: message.error,
+    }).then(() => {
+      chrome.storage.local.set({
+        lastSync: {
+          status: "error",
+          title: "LeetCode Fetch",
+          error: message.error,
+          timestamp: new Date().toISOString(),
+        },
+      });
+      sendResponse({ ok: true });
     });
+    return true;
   }
 });
 

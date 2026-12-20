@@ -40,9 +40,20 @@
       </div>
     </form>
 
+    <button type="button" id="manual-sync-btn" class="manual-btn">
+      Sync Latest Accepted Submission
+    </button>
+
     <section class="status-box" id="status-box">
-      <div class="status-label">Status</div>
-      <div id="status-text">Configure your GitHub token to enable auto-sync.</div>
+      <div class="status-label">Sync Pipeline</div>
+      <ul class="pipeline-list" id="pipeline-list">
+        <li id="step-detected"><span class="dot">○</span> Submission detected: <span class="val">—</span></li>
+        <li id="step-fetched"><span class="dot">○</span> Source code fetched: <span class="val">—</span></li>
+        <li id="step-auth"><span class="dot">○</span> GitHub authentication: <span class="val">—</span></li>
+        <li id="step-uploaded"><span class="dot">○</span> Upload successful: <span class="val">—</span></li>
+        <li id="step-sha"><span class="dot">○</span> Commit SHA: <span class="val">—</span></li>
+      </ul>
+      <div id="status-text" class="status-msg"></div>
     </section>
   </main>
   <script src="popup.js"></script>
