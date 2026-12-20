@@ -4,6 +4,7 @@ const branchEl = document.getElementById("branch");
 const tokenEl = document.getElementById("token");
 const statusText = document.getElementById("status-text");
 const manualBtn = document.getElementById("manual-sync-btn");
+const pingBtn = document.getElementById("ping-btn");
 const logsPre = document.getElementById("logs-pre");
 const logsDetails = document.getElementById("logs-details");
 
@@ -25,6 +26,16 @@ function setStep(elId, stateObj, fallbackText = "—") {
     dot.textContent = "✕";
   }
   val.textContent = stateObj.detail || fallbackText;
+}
+
+function appendPopupLog(line) {
+  const ts = new Date().toISOString().slice(11, 23);
+  const formatted = `[${ts}] ${line}`;
+  if (!logsPre.textContent || logsPre.textContent === "No events yet.") {
+    logsPre.textContent = formatted;
+  } else {
+    logsPre.textContent += `\n${formatted}`;
+  }
 }
 
 function renderPipeline(pipeline) {
@@ -81,7 +92,7 @@ async function loadState() {
   if (data.syncPipeline) {
     renderPipeline(data.syncPipeline);
   } else {
-    statusText.textContent = "Save settings and test connection, or click Sync Latest Accepted Submission.";
+    statusText.textContent = "Save settings, click Ping SW or Test GitHub, then click Sync Latest Accepted Submission.";
   }
 
   if (data.retryQueue?.length) {
@@ -98,6 +109,26 @@ document.getElementById("config-form").addEventListener("submit", async (e) => {
     githubToken: tokenEl.value.trim(),
   });
   statusText.innerHTML = `<span class="ok">Settings saved locally.</span>`;
+});
+
+pingBtn.addEventListener("click", () => {
+  appendPopupLog("Popup PING sent to background service worker");
+  logsDetails.open = true;
+  chrome.runtime.sendMessage({ type: "PING" }, (response) => {
+    const runtimeErr = chrome.runtime.lastError ? chrome.runtime.lastError.message : null;
+    if (runtimeErr) {
+      appendPopupLog(`PING failed: ${runtimeErr}`);
+      statusText.innerHTML = `<span class="err">Service worker unreachable:</span> ${runtimeErr}`;
+      return;
+    }
+    if (!response?.ok) {
+      appendPopupLog(`PING invalid response: ${JSON.stringify(response)}`);
+      statusText.innerHTML = `<span class="err">Service worker returned unexpected response.</span>`;
+      return;
+    }
+    appendPopupLog(`PING OK (worker v${response.version})`);
+    statusText.innerHTML = `<span class="ok">Message channel OK (worker v${response.version}).</span>`;
+  });
 });
 
 document.getElementById("test-btn").addEventListener("click", async () => {
@@ -154,12 +185,15 @@ document.getElementById("test-btn").addEventListener("click", async () => {
 });
 
 manualBtn.addEventListener("click", () => {
+  const sentAt = new Date().toISOString().slice(11, 23);
   manualBtn.disabled = true;
   manualBtn.textContent = "Syncing latest accepted submission...";
-  statusText.textContent = "Querying LeetCode for your latest accepted submission...";
+  statusText.textContent = "Sending sync request to background service worker...";
+  logsPre.textContent = `[${sentAt}] Popup request sent`;
+  logsDetails.open = true;
 
-  chrome.runtime.sendMessage({ type: "SYNC_LATEST_ACCEPTED" }, (response) => {
-    // IMPORTANT: Read chrome.runtime.lastError synchronously BEFORE any await.
+  chrome.runtime.sendMessage({ type: "SYNC_LATEST_ACCEPTED", sentAt }, (response) => {
+    // IMPORTANT: Read chrome.runtime.lastError synchronously BEFORE any async call.
     const runtimeErr = chrome.runtime.lastError ? chrome.runtime.lastError.message : null;
 
     manualBtn.disabled = false;
@@ -169,20 +203,22 @@ manualBtn.addEventListener("click", () => {
       if (syncPipeline) renderPipeline(syncPipeline);
 
       if (runtimeErr) {
+        appendPopupLog(`Runtime messaging error: ${runtimeErr}`);
         statusText.innerHTML = `<span class="err">Extension messaging error:</span> ${runtimeErr}`;
-        logsDetails.open = true;
         return;
       }
       if (!response) {
-        const fallback = syncPipeline?.error || "Background service worker returned no response (reload extension).";
+        const fallback =
+          syncPipeline?.error ||
+          "Background service worker closed without returning a response (check chrome://extensions service worker console).";
+        appendPopupLog(`No response object: ${fallback}`);
         statusText.innerHTML = `<span class="err">Sync failed:</span> ${fallback}`;
-        logsDetails.open = true;
         return;
       }
       if (!response.ok) {
         const stageTag = response.stage ? ` [${response.stage}]` : "";
-        statusText.innerHTML = `<span class="err">Sync failed${stageTag}:</span> ${response.error || syncPipeline?.error || "Unexpected failure"}`;
-        logsDetails.open = true;
+        const errText = response.error || syncPipeline?.error || "Background handler returned ok: false without details.";
+        statusText.innerHTML = `<span class="err">Sync failed${stageTag}:</span> ${errText}`;
         return;
       }
       if (response.result?.status === "skipped") {

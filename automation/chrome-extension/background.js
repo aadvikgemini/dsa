@@ -173,6 +173,21 @@ function stripHeader(text, prefix = "#") {
   return lines.slice(idx).join("\n").trim();
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err && err.name === "AbortError") {
+      throw new Error(`Request timed out after ${timeoutMs}ms: ${url}`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function getConfig() {
   const data = await chrome.storage.local.get([
     "githubToken",
@@ -192,7 +207,12 @@ async function getConfig() {
   };
 }
 
-async function resetPipelineState() {
+function formatLogLine(entry) {
+  const time = new Date().toISOString().slice(11, 23);
+  return `[${time}] ${entry}`;
+}
+
+async function resetPipelineState(initialLogs = []) {
   const fresh = {
     detected: null,
     fetched: null,
@@ -202,7 +222,7 @@ async function resetPipelineState() {
     commitUrl: "",
     failedStage: "",
     error: "",
-    logs: [],
+    logs: initialLogs.map(formatLogLine),
     timestamp: new Date().toISOString(),
   };
   await chrome.storage.local.set({ syncPipeline: fresh });
@@ -213,13 +233,12 @@ async function updatePipelineState(partial, logEntry = null) {
   const { syncPipeline = {} } = await chrome.storage.local.get("syncPipeline");
   const logs = Array.isArray(syncPipeline.logs) ? [...syncPipeline.logs] : [];
   if (logEntry) {
-    const time = new Date().toISOString().slice(11, 19);
-    logs.push(`[${time}] ${logEntry}`);
+    logs.push(formatLogLine(logEntry));
   }
   const next = {
     ...syncPipeline,
     ...partial,
-    logs: logs.slice(-20),
+    logs: logs.slice(-30),
     timestamp: new Date().toISOString(),
   };
   await chrome.storage.local.set({ syncPipeline: next });
@@ -227,7 +246,7 @@ async function updatePipelineState(partial, logEntry = null) {
 }
 
 async function githubRequest(url, token, options = {}) {
-  return fetch(url, {
+  return fetchWithTimeout(url, {
     ...options,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -285,7 +304,7 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
       failedStage: "",
       error: "",
     },
-    `Fetched ${payload.language} code (${payload.code.length} chars) for #${payload.submissionId}`
+    `Submission fetched: ${payload.language} (${payload.code.length} chars) for #${payload.submissionId}`
   );
 
   try {
@@ -294,7 +313,7 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
       {
         githubAuth: { ok: true, detail: `${cfg.owner}/${cfg.repo} (${cfg.branch})` },
       },
-      `GitHub auth verified for ${cfg.owner}/${cfg.repo}@${cfg.branch}`
+      `GitHub authentication verified for ${cfg.owner}/${cfg.repo}@${cfg.branch}`
     );
   } catch (authErr) {
     const msg = authErr instanceof Error ? authErr.message : String(authErr);
@@ -304,9 +323,11 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
         failedStage: "githubAuth",
         error: msg,
       },
-      `GitHub auth error: ${msg}`
+      `GitHub authentication failed: ${msg}`
     );
-    throw authErr;
+    const wrapped = new Error(msg);
+    wrapped.stage = "githubAuth";
+    throw wrapped;
   }
 
   const topicFolder = resolveTopicFolder(payload.question.tags);
@@ -317,7 +338,7 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
   const content = buildFileContent(payload, topicFolder);
   const apiUrl = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${repoPath}`;
 
-  await updatePipelineState({}, `Preparing upload to ${repoPath}`);
+  await updatePipelineState({}, `Upload request started: ${repoPath}`);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -338,7 +359,7 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
               failedStage: "",
               error: "",
             },
-            `Skipped upload: ${repoPath} already contains identical code`
+            `Upload completed (skipped identical code): ${repoPath}`
           );
           return { status: "skipped", reason: "identical_code", path: repoPath };
         }
@@ -383,8 +404,9 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
             failedStage: "",
             error: "",
           },
-          `Committed ${repoPath} (${commitSha.slice(0, 7)})`
+          `Upload completed: ${repoPath}`
         );
+        await updatePipelineState({}, `Commit SHA received: ${commitSha.slice(0, 7) || "none"}`);
         return { status: "synced", path: repoPath, commitSha, commitUrl };
       }
 
@@ -404,9 +426,11 @@ async function pushToGitHubWithRetry(payload, maxAttempts = 3) {
           },
           `Upload failed after ${maxAttempts} attempt(s): ${msg}`
         );
-        throw err;
+        const wrapped = new Error(msg);
+        wrapped.stage = "uploaded";
+        throw wrapped;
       }
-      await updatePipelineState({}, `Attempt ${attempt} failed (${msg}); retrying...`);
+      await updatePipelineState({}, `Upload attempt ${attempt} failed (${msg}); retrying...`);
       await new Promise((resolve) => setTimeout(resolve, 1000 * Math.pow(2, attempt - 1)));
     }
   }
@@ -424,7 +448,7 @@ async function leetcodeGraphqlFromWorker(query, variables = {}) {
     headers["x-csrftoken"] = csrfCookie.value;
   }
 
-  const resp = await fetch("https://leetcode.com/graphql", {
+  const resp = await fetchWithTimeout("https://leetcode.com/graphql", {
     method: "POST",
     credentials: "include",
     headers,
@@ -447,35 +471,68 @@ async function leetcodeGraphqlFromWorker(query, variables = {}) {
   return json.data;
 }
 
-function sendTabMessage(tabId, message) {
+function sendTabMessage(tabId, message, timeoutMs = 15000) {
   return new Promise((resolve) => {
-    chrome.tabs.sendMessage(tabId, message, (response) => {
-      if (chrome.runtime.lastError) {
-        resolve({ ok: false, error: chrome.runtime.lastError.message, noReceiver: true });
-        return;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve({
+          ok: false,
+          error: `Content script timed out after ${timeoutMs}ms (refresh the LeetCode tab and retry).`,
+          timedOut: true,
+        });
       }
-      resolve(response || { ok: false, error: "Empty response from LeetCode tab content script" });
-    });
+    }, timeoutMs);
+
+    try {
+      chrome.tabs.sendMessage(tabId, message, (response) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (chrome.runtime.lastError) {
+          resolve({ ok: false, error: chrome.runtime.lastError.message, noReceiver: true });
+          return;
+        }
+        resolve(response || { ok: false, error: "Empty response from LeetCode tab content script." });
+      });
+    } catch (err) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
   });
 }
 
 async function fetchLatestFromOpenTabOrWorker() {
   const tabs = await chrome.tabs.query({ url: "https://leetcode.com/*" });
-  const sortedTabs = tabs.sort((a, b) => Number(b.active) - Number(a.active));
+  const sortedTabs = [...tabs].sort((a, b) => Number(b.active) - Number(a.active));
+
+  if (sortedTabs.length === 0) {
+    await updatePipelineState({}, "No open leetcode.com tab found; attempting background worker GraphQL");
+  }
 
   for (const tab of sortedTabs) {
     if (!tab.id) continue;
-    await updatePipelineState({}, `Querying open LeetCode tab (${tab.url?.split("?")[0] || "tab"})`);
+    await updatePipelineState({}, `LeetCode tab discovered: ${tab.url?.split("?")[0] || "tab"}`);
     const res = await sendTabMessage(tab.id, { type: "FETCH_LATEST_ACCEPTED_FROM_PAGE" });
+    if (res.receivedAt) {
+      await updatePipelineState({}, `Content script request received (${res.receivedAt})`);
+    }
     if (res.ok && res.payload) {
       return res.payload;
+    }
+    if (res.timedOut) {
+      throw new Error(res.error);
     }
     if (!res.noReceiver && res.error) {
       throw new Error(res.error);
     }
+    await updatePipelineState({}, `Tab ${tab.id} has no active content script (${res.error}); trying next fallback`);
   }
 
-  await updatePipelineState({}, "No active LeetCode content script found; querying GraphQL from worker");
   const userData = await leetcodeGraphqlFromWorker(`
     query globalData {
       userStatus {
@@ -556,9 +613,14 @@ async function fetchLatestFromOpenTabOrWorker() {
   };
 }
 
-async function syncLatestAcceptedSubmission() {
-  await resetPipelineState();
-  await updatePipelineState({}, "Starting manual sync for latest accepted submission");
+async function syncLatestAcceptedSubmission(popupSentAt = null) {
+  const initialLogs = [];
+  if (popupSentAt) {
+    initialLogs.push(`Popup request sent (${popupSentAt})`);
+  }
+  initialLogs.push("SYNC REQUEST RECEIVED");
+  initialLogs.push("Background request received: SYNC_LATEST_ACCEPTED");
+  await resetPipelineState(initialLogs);
 
   let payload;
   try {
@@ -573,7 +635,9 @@ async function syncLatestAcceptedSubmission() {
       },
       `LeetCode fetch failed: ${msg}`
     );
-    throw err;
+    const wrapped = new Error(msg);
+    wrapped.stage = "fetched";
+    throw wrapped;
   }
 
   return pushToGitHubWithRetry(payload);
@@ -597,75 +661,127 @@ async function enqueueRetry(payload, errorMessage) {
   chrome.alarms.create("dsa_retry_sync", { delayInMinutes: 2 });
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+function handleRuntimeMessage(message, _sender, sendResponse) {
+  let responded = false;
+  const reply = (data) => {
+    if (!responded) {
+      responded = true;
+      sendResponse(data);
+    }
+  };
+
+  if (message?.type === "PING") {
+    reply({ ok: true, stage: "ping", version: "1.1.2", timestamp: new Date().toISOString() });
+    return false;
+  }
+
   if (message?.type === "SYNC_PROGRESS") {
     if (message.stage === "detected") {
-      resetPipelineState()
-        .then(() =>
-          updatePipelineState(
+      (async () => {
+        try {
+          await resetPipelineState(["SYNC REQUEST RECEIVED", "Background request received: SYNC_PROGRESS"]);
+          await updatePipelineState(
             { detected: { ok: true, detail: message.detail } },
             `Detected ${message.detail}`
-          )
-        )
-        .then(() => sendResponse({ ok: true }))
-        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+          );
+          reply({ ok: true, stage: "detected" });
+        } catch (err) {
+          reply({ ok: false, stage: "detected", error: err instanceof Error ? err.message : String(err) });
+        }
+      })();
       return true;
     }
+    reply({ ok: false, stage: "progress", error: "Unsupported progress stage" });
+    return false;
   }
 
   if (message?.type === "SYNC_ACCEPTED_SUBMISSION") {
-    pushToGitHubWithRetry(message.payload)
-      .then((res) => sendResponse({ ok: true, result: res }))
-      .catch(async (err) => {
+    (async () => {
+      try {
+        await updatePipelineState({}, "SYNC REQUEST RECEIVED (live submission)");
+        const res = await pushToGitHubWithRetry(message.payload);
+        reply({ ok: true, stage: "completed", result: res });
+      } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
+        const stage = err?.stage || "uploaded";
         await enqueueRetry(message.payload, errMsg);
-        sendResponse({ ok: false, stage: "upload", error: errMsg });
-      });
+        reply({ ok: false, stage, error: errMsg });
+      }
+    })();
     return true;
   }
 
   if (message?.type === "SYNC_LATEST_ACCEPTED") {
-    syncLatestAcceptedSubmission()
-      .then((res) => sendResponse({ ok: true, result: res }))
-      .catch((err) => {
+    (async () => {
+      try {
+        const res = await syncLatestAcceptedSubmission(message.sentAt || null);
+        reply({ ok: true, stage: "completed", result: res });
+      } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
-        sendResponse({ ok: false, stage: "sync", error: errMsg });
-      });
+        const stage = err?.stage || "sync";
+        reply({ ok: false, stage, error: errMsg });
+      }
+    })();
     return true;
   }
 
   if (message?.type === "SYNC_ERROR") {
-    updatePipelineState(
-      {
-        fetched: { ok: false, detail: message.error },
-        failedStage: message.stage || "fetch",
-        error: message.error,
-      },
-      `Error at ${message.stage || "fetch"}: ${message.error}`
-    )
-      .then(() => sendResponse({ ok: true }))
-      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    (async () => {
+      try {
+        await updatePipelineState(
+          {
+            fetched: { ok: false, detail: message.error },
+            failedStage: message.stage || "fetched",
+            error: message.error,
+          },
+          `Error at ${message.stage || "fetched"}: ${message.error}`
+        );
+        reply({ ok: true, stage: "error_recorded" });
+      } catch (err) {
+        reply({ ok: false, stage: "error_recorded", error: err instanceof Error ? err.message : String(err) });
+      }
+    })();
     return true;
   }
 
+  reply({ ok: false, stage: "dispatch", error: `Unknown message type: ${String(message?.type)}` });
   return false;
-});
+}
 
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name !== "dsa_retry_sync") return;
-  const { retryQueue = [] } = await chrome.storage.local.get("retryQueue");
-  if (!retryQueue.length) return;
+if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+  chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+}
 
-  const remaining = [];
-  for (const item of retryQueue) {
-    try {
-      await pushToGitHubWithRetry(item, 2);
-    } catch (_) {
-      remaining.push(item);
+if (typeof chrome !== "undefined" && chrome.alarms?.onAlarm) {
+  chrome.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm.name !== "dsa_retry_sync") return;
+    const { retryQueue = [] } = await chrome.storage.local.get("retryQueue");
+    if (!retryQueue.length) return;
+
+    const remaining = [];
+    for (const item of retryQueue) {
+      try {
+        await pushToGitHubWithRetry(item, 2);
+      } catch (_) {
+        remaining.push(item);
+      }
     }
-  }
-  await chrome.storage.local.set({ retryQueue: remaining });
-  if (remaining.length > 0) {
-    chrome.alarms.create("dsa_retry_sync", { delayInMinutes: 5 });
-  }
-});
+    await chrome.storage.local.set({ retryQueue: remaining });
+    if (remaining.length > 0) {
+      chrome.alarms.create("dsa_retry_sync", { delayInMinutes: 5 });
+    }
+  });
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    handleRuntimeMessage,
+    syncLatestAcceptedSubmission,
+    pushToGitHubWithRetry,
+    sendTabMessage,
+    resolveExtension,
+    formatFilename,
+    buildFileContent,
+    stripHeader,
+  };
+}

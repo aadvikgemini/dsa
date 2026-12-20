@@ -137,17 +137,30 @@
 
   // Handle manual sync requests delegated from background.js so GraphQL runs in leetcode.com origin.
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message?.type === "FETCH_LATEST_ACCEPTED_FROM_PAGE") {
-      fetchLatestAcceptedFromPage()
-        .then((payload) => sendResponse({ ok: true, payload }))
-        .catch((err) =>
-          sendResponse({
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-          })
-        );
-      return true;
+    if (message?.type !== "FETCH_LATEST_ACCEPTED_FROM_PAGE") {
+      return false;
     }
+    const receivedAt = new Date().toISOString().slice(11, 23);
+    let responded = false;
+    const reply = (data) => {
+      if (!responded) {
+        responded = true;
+        sendResponse({ receivedAt, ...data });
+      }
+    };
+
+    (async () => {
+      try {
+        const payload = await fetchLatestAcceptedFromPage();
+        reply({ ok: true, payload });
+      } catch (err) {
+        reply({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    })();
+    return true;
   });
 
   window.addEventListener("message", async (event) => {
