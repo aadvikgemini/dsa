@@ -31,8 +31,8 @@ This repository is a structured, long-term engineering record of my problem-solv
 <!-- PLATFORM:START -->
 | Platform | Solved | Breakdown / Rating | Source | Profile |
 | :--- | :---: | :--- | :--- | :--- |
-| **LeetCode** | `0` | Easy: `0` · Medium: `0` · Hard: `0` | Synced Repository | [Aadvik_Gemini](https://leetcode.com/u/Aadvik_Gemini/) |
-| **Codeforces** | `0` | Rating: `Unrated / Not yet rated` · Contests: `0 (local)` | Synced Repository | [AadvikGemini__](https://codeforces.com/profile/AadvikGemini__) |
+| **LeetCode** | `1` | Easy: `1` · Medium: `0` · Hard: `0` | LeetCode Profile + Repo | [Aadvik_Gemini](https://leetcode.com/u/Aadvik_Gemini/) |
+| **Codeforces** | `3` | Rating: `Unrated / Not yet rated` · Contests: `0` | Codeforces API | [AadvikGemini__](https://codeforces.com/profile/AadvikGemini__) |
 <!-- PLATFORM:END -->
 
 ---
@@ -73,7 +73,7 @@ Metrics below are calculated automatically by [`scripts/stats.py`](./scripts/sta
 | **LeetCode Solutions** | `0` |
 | **Codeforces Solutions** | `0` |
 | **Topic Coverage** | `0 / 16` (`0%`) |
-| **Last Synchronization** | `2026-12-20 17:40 UTC` |
+| **Last Synchronization** | `2026-12-20 17:44 UTC` |
 <!-- STATS:END -->
 
 ---
