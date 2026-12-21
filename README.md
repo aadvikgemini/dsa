@@ -31,7 +31,7 @@ This repository is a structured, long-term engineering record of my problem-solv
 <!-- PLATFORM:START -->
 | Platform | Solved | Breakdown / Rating | Source | Profile |
 | :--- | :---: | :--- | :--- | :--- |
-| **LeetCode** | `3` | Easy: `1` · Medium: `2` · Hard: `0` | LeetCode Profile + Repo | [Aadvik_Gemini](https://leetcode.com/u/Aadvik_Gemini/) |
+| **LeetCode** | `4` | Easy: `2` · Medium: `2` · Hard: `0` | LeetCode Profile + Repo | [Aadvik_Gemini](https://leetcode.com/u/Aadvik_Gemini/) |
 | **Codeforces** | `3` | Rating: `Unrated / Not yet rated` · Contests: `0` | Codeforces API | [AadvikGemini__](https://codeforces.com/profile/AadvikGemini__) |
 <!-- PLATFORM:END -->
 
@@ -69,11 +69,11 @@ Metrics below are calculated automatically by [`scripts/stats.py`](./scripts/sta
 <!-- STATS:START -->
 | Metric | Value |
 | :--- | :--- |
-| **Total Synced Solutions** | `1` |
-| **LeetCode Solutions** | `1` |
+| **Total Synced Solutions** | `2` |
+| **LeetCode Solutions** | `2` |
 | **Codeforces Solutions** | `0` |
 | **Topic Coverage** | `1 / 16` (`6%`) |
-| **Last Synchronization** | `2026-12-20 18:46 UTC` |
+| **Last Synchronization** | `2026-12-21 14:18 UTC` |
 <!-- STATS:END -->
 
 ---
@@ -84,6 +84,7 @@ Metrics below are calculated automatically by [`scripts/stats.py`](./scripts/sta
 | Problem | Platform | Difficulty | Topic | Complexity | Solution |
 | :--- | :--- | :---: | :--- | :--- | :--- |
 | Add Two Numbers | LeetCode | Medium | Linked List, Math, Recursion | T: `—` / S: `—` | [`0002-add-two-numbers.cpp`](./LeetCode/Recursion/0002-add-two-numbers.cpp) |
+| Palindrome Number | LeetCode | Easy | Math | T: `—` / S: `—` | [`0009-palindrome-number.py`](./LeetCode/Miscellaneous/0009-palindrome-number.py) |
 <!-- FEATURED:END -->
 
 ---
